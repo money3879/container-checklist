@@ -190,7 +190,7 @@ input[type="file"] { display:none }
 #preview-section { display:none }
 #preview-section.show { display:block }
 
-.loc-tabs { display:flex; gap:6px; margin-bottom:14px; overflow-x:auto; flex-wrap:wrap }
+.loc-tabs { display:flex; gap:6px; margin-bottom:14px; overflow-x:auto; overflow-y:hidden; flex-wrap:nowrap; white-space:nowrap; -webkit-overflow-scrolling:touch; scrollbar-width:thin }
 .loc-tab {
   padding:8px 14px; border-radius:8px; border:1.5px solid rgba(0,0,0,.15);
   background:#ffffff; color:#555555; font-size:.8rem; font-weight:700;
@@ -393,7 +393,7 @@ table.excel-view tbody:first-of-type td { text-align:center; font-size:.68rem }
 
       <div class="export-bar">
         <button class="btn-back" onclick="backToEdit()">← 返回修改</button>
-        <button class="btn-export" onclick="exportManifest()">📤 匯出目前卸存地的艙單 Excel</button>
+        <button class="btn-export" onclick="exportManifest()">📤 匯出目前這份 Excel</button>
       </div>
     </div>
   </div>
@@ -404,7 +404,7 @@ table.excel-view tbody:first-of-type td { text-align:center; font-size:.68rem }
 <script>
 const TEMPLATE_PATH = './template.xlsx';
 const SB_URL = 'https://ruziacdggdfyvlbcjnan.supabase.co';
-const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJ1emlhY2RnZ2RmeXZsYmNqbmFuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQ4NzE1OTEsImV4cCI6MjEwMDQ0NzU5MX0.3P7SzY2EfKtUTcuaBB0fMY0FOIdp_X3KmkfRnL8wuSg';
+const SB_KEY = 'sb_publishable_k5dSFrqoSOx7emgG0SjOFw_IcHFc1Ai';
 
 // 艙單匯入僅開放內場角色
 CTRAuth.requireRole('office', 'index.html');
@@ -412,6 +412,11 @@ CTRAuth.requireRole('office', 'index.html');
 let ships = [];
 let consignees = [];
 let locations = [];
+let exportGroups = [];
+let exportGroupMembers = [];
+let exportGroupSettingsLoaded = false;
+let previewFiles = [];
+let currentPreviewFileIndex = 0;
 let uploadedRows = null;
 let nColumnTestRows = [];
 let manifestByLocation = {};
@@ -450,20 +455,26 @@ function mapContainerTypeForManifest(rawType) {
 
 async function init() {
   try {
-    const [shipsRes, consigneesRes, locationsRes] = await Promise.all([
+    const [shipsRes, consigneesRes, locationsRes, exportGroupsRes, exportGroupMembersRes] = await Promise.all([
       fetch(`${SB_URL}/rest/v1/ships?select=*&order=ship_name.asc`, {
         headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
       }),
       fetch(`${SB_URL}/rest/v1/consignees?select=*`, {
         headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
       }),
-      fetch(`${SB_URL}/rest/v1/locations?select=location_code,location_display_name,g19_transfer_text,unloading_method&order=location_code.asc`, {
+      fetch(`${SB_URL}/rest/v1/locations?select=location_code,location_display_name,g19_transfer_text&order=location_code.asc`, {
         headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
-      })
+      }),
+      fetch(`${SB_URL}/rest/v1/consignee_export_groups?select=*&order=sort_order.asc`, { headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY } }),
+      fetch(`${SB_URL}/rest/v1/consignee_export_group_members?select=*&order=sort_order.asc`, { headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY } })
     ]);
     ships = await shipsRes.json();
     consignees = await consigneesRes.json();
     locations = await locationsRes.json();
+    if (!exportGroupsRes.ok || !exportGroupMembersRes.ok) throw new Error('收貨人分檔設定載入失敗，請重新整理頁面後再試。');
+    exportGroups = await exportGroupsRes.json();
+    exportGroupMembers = await exportGroupMembersRes.json();
+    exportGroupSettingsLoaded = true;
     if (!Array.isArray(locations)) throw new Error('卸存地主檔載入失敗');
 
     const sel = document.getElementById('f-ship-select');
@@ -544,7 +555,6 @@ function getLocationInputs() {
       location,
       locationDisplayName: locationMaster ? String(locationMaster.location_display_name || '').trim() : '',
       g19TransferText: locationMaster ? String(locationMaster.g19_transfer_text || '') : '',
-      unloadingMethod: locationMaster ? String(locationMaster.unloading_method || '2').trim() : '2',
       ship2Name: ship2Input.value.trim()
     };
   }).filter(x => x.location);
@@ -1101,7 +1111,7 @@ function generatePreview() {
 
   const locationCodes = locationList.map(l => normalizeLocationCode(l.location));
   locationList.forEach(l => {
-    manifestByLocation[l.location] = { items: [], ship2Name: l.ship2Name, locationDisplayName: l.locationDisplayName, g19TransferText: l.g19TransferText, unloadingMethod: l.unloadingMethod };
+    manifestByLocation[l.location] = { items: [], ship2Name: l.ship2Name, locationDisplayName: l.locationDisplayName, g19TransferText: l.g19TransferText };
   });
 
   // 同一收貨人＋卸存地中，不同台灣通知人仍各自命中正確的 DB 資料；
@@ -1228,7 +1238,7 @@ function generatePreview() {
 
     const cargoDescription = String(match.cargo_description || 'EXPRESS PACKAGE').trim() || 'EXPRESS PACKAGE';
     const locationMaster = locations.find(x => normalizeLocationCode(x.location_code) === rowLocation);
-    const unloadingMethod = String(locationMaster?.unloading_method || '2').trim() || '2';
+    const unloadingMethod = String(match.unloading_method || '2').trim() || '2';
     const cargoDesc = `${cargoDescription}  ${intlCode}/${mappedType}/${unloadingMethod}/${sealNumRaw}`;
     // 艙單收貨人顯示以實際命中的 Supabase DB 名稱為準；
     // 文件上的 LIMITED / DB 的 LINITED 等差異只影響比對，不覆蓋 DB 正式名稱。
@@ -1242,6 +1252,7 @@ function generatePreview() {
       consigneeName,
       // 艙單顯示用的正式收貨人名稱；比對時仍保留 Excel 原始收貨人名稱。
       matchedDbConsigneeName: match.name || '',
+      matchedDbConsigneeId: match.id || '',
       consigneeShort: match.short_name || '', consigneeInfo,
       chineseName: match.chinese_name || '', contactInfo: match.contact_info || '',
       taxId: match.tax_id || '',
@@ -1271,9 +1282,14 @@ function generatePreview() {
     return;
   }
 
-  // 每個卸存地內部依艙號排序
+  // 每個卸存地先依收貨人分組，確保同一家收貨人的資料連續排列；
+  // 同一家內再依原艙號排序。艙號值本身不會被重新編號或改寫。
   Object.values(manifestByLocation).forEach(loc => {
-    loc.items.sort((a, b) => a.sealNo - b.sealNo);
+    loc.items.sort((a, b) => {
+      const an = normalizeConsigneeName(a.matchedDbConsigneeName || a.consigneeName);
+      const bn = normalizeConsigneeName(b.matchedDbConsigneeName || b.consigneeName);
+      return an.localeCompare(bn) || String(a.sealNo ?? '').localeCompare(String(b.sealNo ?? ''), undefined, {numeric:true});
+    });
   });
 
   // 儲存共用資訊
@@ -1281,22 +1297,94 @@ function generatePreview() {
   window._manifestMeta = { ship, voyage, registration, arrivalDate, mooringDate, arrivalRoc: toRocDate(arrivalDate), mooringRoc: toRocDate(mooringDate) };
 
   currentLocationTab = Object.keys(manifestByLocation)[0];
-  renderLocationTabs();
+  if (!renderLocationTabs()) return;
   renderPreview();
 }
 
 function renderLocationTabs() {
   const tabsEl = document.getElementById('loc-tabs');
-  tabsEl.innerHTML = Object.keys(manifestByLocation).map(loc => `
-    <button class="loc-tab ${loc === currentLocationTab ? 'active' : ''}" onclick="switchLocationTab('${loc}')">
-      ${loc}（${manifestByLocation[loc].items.length}）
+  previewFiles = [];
+  if (!exportGroupSettingsLoaded) {
+    showError(['收貨人分檔設定尚未成功載入，為避免錯誤產生未分檔的檔案，請重新整理頁面後再試。']);
+    document.getElementById('preview-section').classList.remove('show');
+    return false;
+  }
+
+  let hasMissingGroupMembers = false;
+  Object.keys(manifestByLocation).forEach(loc => {
+    const items = manifestByLocation[loc].items;
+    const configuredGroups = (exportGroups || [])
+      .filter(g => normalizeLocationCode(g.location_code) === normalizeLocationCode(loc))
+      .sort((a, b) => Number(a.sort_order || 0) - Number(b.sort_order || 0));
+
+    if (!configuredGroups.length) {
+      previewFiles.push({ loc, items, label: loc, grouped: false, fileNumber: null });
+      return;
+    }
+
+    const groupIds = new Set(configuredGroups.map(g => g.id));
+    const membershipByConsignee = new Map();
+    (exportGroupMembers || []).forEach(m => {
+      if (groupIds.has(m.group_id)) membershipByConsignee.set(m.consignee_id, m.group_id);
+    });
+    const groupedItems = new Map(configuredGroups.map(g => [g.id, []]));
+    const missing = new Set();
+    items.forEach(item => {
+      const groupId = membershipByConsignee.get(item.matchedDbConsigneeId);
+      if (!groupId) missing.add(item.matchedDbConsigneeName || item.consigneeName || '（未知收貨人）');
+      else groupedItems.get(groupId).push(item);
+    });
+    if (missing.size) {
+      const names = Array.from(missing).sort((a, b) => a.localeCompare(b));
+      showError([
+        `卸存地「${loc}」沒有以下收貨人的分檔設定，因此無法產生預覽或匯出檔案：`,
+        ...names.map(name => `<b>${escapeHtml(name)}</b>`),
+        '請至「收貨人分檔管理」設定群組後，再重新產生預覽。'
+      ]);
+      document.getElementById('preview-section').classList.remove('show');
+      hasMissingGroupMembers = true;
+      return;
+    }
+    configuredGroups.forEach((group, groupIndex) => {
+      const groupItems = groupedItems.get(group.id) || [];
+      if (!groupItems.length) return;
+      // 檔案編號代表設定中的第幾份資料，不因前面的群組沒有資料而重新編號。
+      const fileNumber = groupIndex + 1;
+      previewFiles.push({
+        loc,
+        items: groupItems,
+        label: `${loc}-${fileNumber}`,
+        grouped: true,
+        fileNumber,
+        groupName: group.group_name
+      });
+    });
+  });
+
+  if (hasMissingGroupMembers) return false;
+  if (!previewFiles.length) {
+    showError(['沒有可供預覽的分檔資料，請確認卸存地及收貨人分組設定。']);
+    return false;
+  }
+  currentPreviewFileIndex = 0;
+  currentLocationTab = previewFiles[0].loc;
+  tabsEl.innerHTML = previewFiles.map((file, index) => `
+    <button class="loc-tab ${index === currentPreviewFileIndex ? 'active' : ''}" onclick="switchPreviewFile(${index})">
+      ${escapeHtml(file.label)}（${file.items.length}）
     </button>`).join('');
+  return true;
 }
 
-function switchLocationTab(loc) {
-  currentLocationTab = loc;
-  renderLocationTabs();
+function switchPreviewFile(index) {
+  if (!previewFiles[index]) return;
+  currentPreviewFileIndex = index;
+  currentLocationTab = previewFiles[index].loc;
+  document.querySelectorAll('#loc-tabs .loc-tab').forEach((el, i) => el.classList.toggle('active', i === index));
   renderPreview();
+}
+
+function getCurrentPreviewFile() {
+  return previewFiles[currentPreviewFileIndex] || null;
 }
 
 async function switchView(view) {
@@ -1309,7 +1397,9 @@ async function switchView(view) {
 }
 
 async function renderPreview() {
-  const items = manifestByLocation[currentLocationTab].items;
+  const previewFile = getCurrentPreviewFile();
+  if (!previewFile) return;
+  const items = previewFile.items;
   document.getElementById('stat-total').textContent = items.length;
   const seals = items.map(x => x.sealNo);
   document.getElementById('stat-range').textContent = `${Math.min(...seals)} ~ ${Math.max(...seals)}`;
@@ -1451,13 +1541,15 @@ function excelCellInlineStyle(cell, row) {
 async function renderExcelStyleView() {
   try {
     // 預覽直接讀取「真正準備匯出的 XLSX」，所以資料、公式結果、合併儲存格都跟匯出檔走同一套來源。
-    const buf = await buildManifestXlsx(currentLocationTab);
+    const previewFile = getCurrentPreviewFile();
+    if (!previewFile) throw new Error('找不到目前的預覽檔案');
+    const buf = await buildManifestXlsx(currentLocationTab, previewFile.items);
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(buf);
     const ws = workbook.getWorksheet('進口艙單印1份');
     if (!ws) throw new Error('找不到「進口艙單印1份」工作表');
 
-    const items = manifestByLocation[currentLocationTab].items;
+    const items = previewFile.items;
     const container = document.getElementById('excel-preview-table');
 
     // 艙單預覽只顯示 Excel 的列印範圍，而且「隱藏備用列」不顯示。
@@ -1558,10 +1650,10 @@ async function renderExcelStyleView() {
   不讓 ExcelJS 重新序列化整本活頁簿，因此其它工作表的 XML、格式、列印設定等
   都保持原樣，也避免 Excel 開啟時出現「已修復儲存格資訊」的警告。
 */
-async function buildManifestXlsx(loc) {
+async function buildManifestXlsx(loc, itemsOverride = null) {
   if (typeof JSZip === 'undefined') throw new Error('Excel 元件載入失敗，請重新整理頁面');
   const meta = window._manifestMeta;
-  const items = manifestByLocation[loc].items;
+  const items = Array.isArray(itemsOverride) ? itemsOverride : manifestByLocation[loc].items;
   const locationDisplayName = manifestByLocation[loc].locationDisplayName || loc;
 
   const response = await fetch(TEMPLATE_PATH, { cache: 'no-store' });
@@ -4031,18 +4123,18 @@ function backToEdit() {
 async function exportManifest() {
   const btnEl = document.querySelector('.btn-export');
   const originalText = btnEl.textContent;
-  btnEl.textContent = '匯出中…請稍候';
+  btnEl.textContent = '正在產生 Excel…';
   btnEl.disabled = true;
   try {
+    if (!exportGroupSettingsLoaded) throw new Error('收貨人分檔設定尚未成功載入，請重新整理頁面後再試。');
+    const previewFile = getCurrentPreviewFile();
+    if (!previewFile) throw new Error('找不到目前選取的預覽檔案，請重新產生預覽。');
     const meta = window._manifestMeta;
-    const loc = currentLocationTab;
-    const outBuf = await buildManifestXlsx(loc);
-    const filename = `${meta.registration}艙單+准單+貨櫃清單+運送單(${loc}).xlsx`;
-    const blob = new Blob([outBuf], { type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a'); a.href=url; a.download=filename;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(()=>URL.revokeObjectURL(url),1000);
+    const outBuf = await buildManifestXlsx(previewFile.loc, previewFile.items);
+    const filename = previewFile.grouped
+      ? `${meta.registration}艙單+准單+貨櫃清單+運送單(${previewFile.loc})-${previewFile.fileNumber}.xlsx`
+      : `${meta.registration}艙單+准單+貨櫃清單+運送單(${previewFile.loc}).xlsx`;
+    downloadManifestFile(outBuf, filename);
   } catch(err) {
     alert('匯出失敗：' + err.message);
     console.error(err);
@@ -4050,6 +4142,14 @@ async function exportManifest() {
     btnEl.textContent = originalText;
     btnEl.disabled = false;
   }
+}
+
+function downloadManifestFile(outBuf, filename) {
+  const blob = new Blob([outBuf], { type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href=url; a.download=filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 
 

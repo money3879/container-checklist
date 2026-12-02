@@ -246,12 +246,8 @@ main { padding:16px; padding-bottom:90px }
 <main>
   <div class="manage-toolbar">
     <div class="grouping-row">
-      <label for="group-mode">分類方式</label>
-      <select id="group-mode">
-        <option value="location" selected>依卸存地分類</option>
-        <option value="name">依原本收貨人名稱分類</option>
-      </select>
-      <span id="group-hint">同一卸存地內依艙號由小到大排序</span>
+      <label>分類方式</label>
+      <span id="group-hint">依卸存地分類；同一卸存地內依艙號由小到大排序</span>
     </div>
     <div class="toolbar-actions">
       <button type="button" class="toolbar-btn import-btn" onclick="openImportConsignees()">匯入多筆收貨人</button>
@@ -303,6 +299,10 @@ main { padding:16px; padding-bottom:90px }
     </div><div class="field">
       <label>卸存地 *</label>
       <input type="text" id="nc-location" placeholder="例如 KHH0638S" style="text-transform:uppercase">
+    </div><div class="field">
+      <label>卸貨方式（艙單 V16）</label>
+      <input type="text" id="nc-unloading-method" value="2" placeholder="例如：1 或 2">
+      <div class="field-hint">此設定只套用於這筆收貨人與卸存地資料</div>
     </div><div class="field">
       <label>件數單位</label>
       <select id="nc-unit" style="width:100%;padding:10px 12px;border:1.5px solid rgba(0,0,0,.15);border-radius:8px;font-size:.88rem;font-family:inherit;color:#111111;outline:none;background:#ffffff">
@@ -368,6 +368,12 @@ main { padding:16px; padding-bottom:90px }
       <div class="field-hint">此設定套用於這個收貨人的所有卸存地；未修改時使用 EXPRESS PACKAGE</div>
     </div>
 
+    <div class="field">
+      <label>卸貨方式（艙單 V16）</label>
+      <input type="text" id="ec-unloading-method" placeholder="例如：1 或 2">
+      <div class="field-hint">只修改目前選取的收貨人＋卸存地資料</div>
+    </div>
+
     <div class="dlg-error" id="ec-error"></div>
 
     <div class="dlg-btns">
@@ -396,6 +402,12 @@ main { padding:16px; padding-bottom:90px }
       <label>台灣通知人</label>
       <input type="text" id="loc-taiwan-notify" placeholder="若與收貨人相同，請填收貨人名稱">
       <div class="field-hint">這一筆卸存地可獨立設定台灣通知人</div>
+    </div>
+
+    <div class="field">
+      <label>卸貨方式（艙單 V16）</label>
+      <input type="text" id="loc-unloading-method" value="2" placeholder="例如：1 或 2">
+      <div class="field-hint">這一筆收貨人＋卸存地資料可獨立設定</div>
     </div>
 
     <div class="field">
@@ -461,7 +473,7 @@ main { padding:16px; padding-bottom:90px }
 <script src="./auth.js"></script>
 <script>
 const SB_URL = 'https://ruziacdggdfyvlbcjnan.supabase.co';
-const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJ1emlhY2RnZ2RmeXZsYmNqbmFuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQ4NzE1OTEsImV4cCI6MjEwMDQ0NzU5MX0.3P7SzY2EfKtUTcuaBB0fMY0FOIdp_X3KmkfRnL8wuSg';
+const SB_KEY = 'sb_publishable_k5dSFrqoSOx7emgG0SjOFw_IcHFc1Ai';
 
 // 收貨人管理僅開放內場角色
 CTRAuth.requireRole('office', 'index.html');
@@ -471,6 +483,8 @@ let grouped = [];        // 依 name 分組後的結構 [{name, address, locatio
 let pendingDelete = null; // {type:'location'|'consignee', id, name}
 let editingLocId = null;
 let editingLocName = null;
+let editingLocSourceId = null;
+let editingConsigneeId = null;
 let expandedLocations = new Set(); // 記錄「依卸存地分類」目前展開的卸存地
 
 
@@ -520,7 +534,7 @@ function groupData() {
     map[location].rows.push({
       id:r.id, name:r.name||'', chineseName:r.chinese_name||'', address:r.address||'',
       taxId:r.tax_id||'', contactInfo:r.contact_info||'', shortName:r.short_name||'', taiwanNotifyName:r.taiwan_notify_name||'',
-      cargoDescription:r.cargo_description||'EXPRESS PACKAGE',
+      cargoDescription:r.cargo_description||'EXPRESS PACKAGE', unloadingMethod:String(r.unloading_method||'2').trim()||'2',
       seal_start:String(r.seal_start||'').trim(), unit:r.unit||'PKG'
     });
   });
@@ -531,46 +545,6 @@ function groupData() {
 function render() {
   const listEl=document.getElementById('list');
   if(!grouped.length){listEl.innerHTML='<div class="empty"><div class="ico">📇</div>尚未有收貨人資料</div>';return;}
-  if((document.getElementById('group-mode')?.value||'location')==='name'){
-    const map={};
-    rawRows.forEach(r=>{
-      const key=r.name||'未設定名稱';
-      (map[key] ||= []).push(r);
-    });
-    const names=Object.keys(map).sort((a,b)=>a.localeCompare(b,'en',{numeric:true}));
-    listEl.innerHTML=names.map(name=>{
-      const rows=map[name].slice().sort((a,b)=>
-        String(a.location||'').localeCompare(String(b.location||''),'zh-Hant',{numeric:true}) ||
-        compareSeal(a.seal_start,b.seal_start));
-      const r=rows[0];
-      return `<div class="location-card">
-        <div class="cc-header">
-          <div>
-            <div class="cc-name">${escapeHtml(r.chinese_name||r.name)}</div>
-            <div class="consignee-en">英文名稱：${escapeHtml(r.name)}</div>
-            ${r.taiwan_notify_name?`<div class="consignee-en">台灣通知人：${escapeHtml(r.taiwan_notify_name)}</div>`:''}
-            <div class="consignee-meta name-consignee-meta">
-              ${r.short_name?`<span>簡稱：<b>${escapeHtml(r.short_name)}</b></span>`:''}
-              <span>艙單貨名：<b>${escapeHtml(r.cargo_description||'EXPRESS PACKAGE')}</b></span>
-              ${r.tax_id?`<span>統編：<b>${escapeHtml(r.tax_id)}</b></span>`:''}
-              ${r.contact_info?`<span>聯絡人：<b>${escapeHtml(r.contact_info).replace(/\n/g,' / ')}</b></span>`:''}
-            </div>
-          </div>
-          <div class="cc-header-actions">
-            <button class="cc-header-btn" onclick="openEditConsignee('${escapeAttr(r.name)}')">編輯</button>
-            <button class="cc-header-btn" onclick="openAddLocation('${escapeAttr(r.name)}')">新增卸存地</button>
-          </div>
-        </div>
-        ${rows.map(x=>`<div class="loc-row"><div class="loc-info">
-          <div><span class="seal-badge">艙號 ${escapeHtml(String(x.seal_start))}</span> ・ 卸存地：<b>${escapeHtml(x.location)}</b> ・ 單位：<b>${escapeHtml(x.unit)}</b></div>
-        </div><div class="loc-actions">
-          <button class="loc-btn loc-btn-edit" onclick="openEditLocation('${x.id}','${escapeAttr(x.name)}','${escapeAttr(x.location)}')">修改艙號</button>
-          <button class="loc-btn loc-btn-del" onclick="askDeleteLocation('${x.id}','${escapeAttr(x.name)}','${escapeAttr(x.location)}')">刪除</button>
-        </div></div>`).join('')}
-      </div>`;
-    }).join('');
-    return;
-  }
   // 依卸存地分類：預設全部收起；點擊卸存地標題後才展開。
   listEl.innerHTML=grouped.map(g=>{
     const expanded = expandedLocations.has(g.location);
@@ -583,6 +557,7 @@ function render() {
       <div class="consignee-mini">${escapeHtml(r.chineseName||r.name)}</div>
       <div class="consignee-en">英文名稱：${escapeHtml(r.name)}</div>
       <div class="consignee-en">艙單貨名：${escapeHtml(r.cargoDescription||'EXPRESS PACKAGE')}</div>
+      <div class="consignee-en">卸貨方式（V16）：${escapeHtml(r.unloadingMethod||'2')}</div>
       ${r.taiwanNotifyName?`<div class="consignee-en">台灣通知人：${escapeHtml(r.taiwanNotifyName)}</div>`:''}
       <div class="consignee-meta"><span class="seal-badge">艙號 ${escapeHtml(String(r.seal_start))}</span>
         <span>單位：<b>${escapeHtml(r.unit)}</b></span>
@@ -591,8 +566,9 @@ function render() {
         ${r.contactInfo?`<span>聯絡人：<b>${escapeHtml(r.contactInfo).replace(/\n/g,' / ')}</b></span>`:''}
       </div>
     </div><div class="loc-actions">
-      <button class="loc-btn loc-btn-edit" onclick="openEditConsignee('${escapeAttr(r.name)}')">編輯</button>
-      <button class="loc-btn loc-btn-edit" onclick="openEditLocation('${r.id}','${escapeAttr(r.name)}','${escapeAttr(g.location)}')">修改艙號</button>
+      <button class="loc-btn loc-btn-edit" onclick="openEditConsignee('${r.id}')">編輯</button>
+      <button class="loc-btn loc-btn-edit" onclick="openAddLocation('${r.id}')">新增卸存地</button>
+      <button class="loc-btn loc-btn-edit" onclick="openEditLocation('${r.id}','${escapeAttr(r.name)}','${escapeAttr(g.location)}')">修改卸存地資料</button>
       <button class="loc-btn loc-btn-del" onclick="askDeleteLocation('${r.id}','${escapeAttr(r.name)}','${escapeAttr(g.location)}')">刪除</button>
     </div></div>`).join('') : ''}
   </div>`;
@@ -631,6 +607,7 @@ function openAddConsignee() {
   document.getElementById('nc-location').value = '';
   document.getElementById('nc-seal').value = '';
   document.getElementById('nc-unit').value = 'PKG';
+  document.getElementById('nc-unloading-method').value = '2';
   document.getElementById('nc-error').textContent = '';
   document.getElementById('dlg-add-consignee').classList.add('show');
 }
@@ -647,6 +624,7 @@ async function submitNewConsignee() {
   const location = document.getElementById('nc-location').value.trim().toUpperCase();
   const seal = document.getElementById('nc-seal').value.trim();
   const unit = document.getElementById('nc-unit').value;
+  const unloadingMethod = document.getElementById('nc-unloading-method').value.trim() || '2';
   const errEl = document.getElementById('nc-error');
   const btnEl = document.getElementById('nc-submit');
 
@@ -665,7 +643,7 @@ async function submitNewConsignee() {
         'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY,
         'Content-Type': 'application/json', 'Prefer': 'return=minimal'
       },
-      body: JSON.stringify({ name, chinese_name: chineseName, address, taiwan_notify_name: taiwanNotifyName || name, tax_id: taxId, contact_info: contactInfo, short_name: shortName, cargo_description: cargoDescription, location, seal_start: seal, unit })
+      body: JSON.stringify({ name, chinese_name: chineseName, address, taiwan_notify_name: taiwanNotifyName || name, tax_id: taxId, contact_info: contactInfo, short_name: shortName, cargo_description: cargoDescription, location, seal_start: seal, unit, unloading_method: unloadingMethod })
     });
     if (!res.ok) {
       const errText = await res.text();
@@ -686,11 +664,11 @@ async function submitNewConsignee() {
   }
 }
 
-/* ══ EDIT CONSIGNEE (name + address, applies to all rows with that name) ══ */
-function openEditConsignee(name) {
-  const row = rawRows.find(x => x.name === name);
+/* ══ EDIT CONSIGNEE: edit only the selected location-specific database row ══ */
+function openEditConsignee(id) {
+  const row = rawRows.find(x => String(x.id) === String(id));
   if (!row) return;
-  editingLocName = name;
+  editingConsigneeId = row.id;
   document.getElementById('ec-name').value = row.name;
   document.getElementById('ec-chinesename').value = row.chinese_name || '';
   document.getElementById('ec-address').value = row.address || '';
@@ -699,6 +677,7 @@ function openEditConsignee(name) {
   document.getElementById('ec-contact').value = row.contact_info || '';
   document.getElementById('ec-shortname').value = row.short_name || '';
   document.getElementById('ec-cargo-description').value = row.cargo_description || 'EXPRESS PACKAGE';
+  document.getElementById('ec-unloading-method').value = row.unloading_method || '2';
   document.getElementById('ec-error').textContent = '';
   document.getElementById('dlg-edit-consignee').classList.add('show');
 }
@@ -712,6 +691,7 @@ async function submitEditConsignee() {
   const newContact = document.getElementById('ec-contact').value.trim();
   const newShortName = document.getElementById('ec-shortname').value.trim();
   const newCargoDescription = document.getElementById('ec-cargo-description').value.trim() || 'EXPRESS PACKAGE';
+  const newUnloadingMethod = document.getElementById('ec-unloading-method').value.trim() || '2';
   const errEl = document.getElementById('ec-error');
   const btnEl = document.getElementById('ec-submit');
 
@@ -722,19 +702,17 @@ async function submitEditConsignee() {
   btnEl.disabled = true;
 
   try {
-    // 更新所有屬於這個收貨人（原名稱）的資料列
-    const rowsToUpdate = rawRows.filter(x => x.name === editingLocName);
-    for (const row of rowsToUpdate) {
-      const res = await fetch(`${SB_URL}/rest/v1/consignees?id=eq.${row.id}`, {
-        method: 'PATCH',
-        headers: {
-          'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY,
-          'Content-Type': 'application/json', 'Prefer': 'return=minimal'
-        },
-        body: JSON.stringify({ name: newName, chinese_name: newChineseName, address: newAddress, taiwan_notify_name: newTaiwanNotifyName, tax_id: newTaxId, contact_info: newContact, short_name: newShortName, cargo_description: newCargoDescription })
-      });
-      if (!res.ok) throw new Error(await res.text());
-    }
+    // 只更新目前選取的這一筆「收貨人＋卸存地」資料，避免覆蓋同公司其他卸存地的聯絡人／台灣通知人。
+    if (!editingConsigneeId) throw new Error('找不到目前要修改的收貨人資料，請重新開啟編輯視窗。');
+    const res = await fetch(`${SB_URL}/rest/v1/consignees?id=eq.${editingConsigneeId}`, {
+      method: 'PATCH',
+      headers: {
+        'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY,
+        'Content-Type': 'application/json', 'Prefer': 'return=minimal'
+      },
+      body: JSON.stringify({ name: newName, chinese_name: newChineseName, address: newAddress, taiwan_notify_name: newTaiwanNotifyName, tax_id: newTaxId, contact_info: newContact, short_name: newShortName, cargo_description: newCargoDescription, unloading_method: newUnloadingMethod })
+    });
+    if (!res.ok) throw new Error(await res.text());
 
     closeDlg('dlg-edit-consignee');
     await loadConsignees();
@@ -748,15 +726,18 @@ async function submitEditConsignee() {
 }
 
 /* ══ ADD/EDIT LOCATION within existing consignee ══ */
-function openAddLocation(name) {
+function openAddLocation(sourceId) {
+  const addBase = rawRows.find(x => String(x.id) === String(sourceId));
+  if (!addBase) return;
   editingLocId = null;
-  editingLocName = name;
-  document.getElementById('loc-title').textContent = `新增卸存地 — ${name}`;
+  editingLocSourceId = addBase.id;
+  editingLocName = addBase.name;
+  document.getElementById('loc-title').textContent = `新增卸存地 — ${addBase.name}`;
   document.getElementById('loc-location').value = '';
   document.getElementById('loc-seal').value = '';
-  const addBase = rawRows.find(x => x.name === name);
-  document.getElementById('loc-taiwan-notify').value = addBase?.taiwan_notify_name || name || '';
+  document.getElementById('loc-taiwan-notify').value = addBase.taiwan_notify_name || addBase.name || '';
   document.getElementById('loc-unit').value = 'PKG';
+  document.getElementById('loc-unloading-method').value = String(addBase.unloading_method || '2');
   document.getElementById('loc-error').textContent = '';
   document.getElementById('dlg-loc').classList.add('show');
 }
@@ -768,16 +749,18 @@ function openEditLocation(id, name, location) {
     location: String(row.location || location || '').trim().toUpperCase(),
     seal_start: String(row.seal_start || '').trim(),
     taiwan_notify_name: row.taiwan_notify_name || '',
-    unit: row.unit || 'PKG'
+    unit: row.unit || 'PKG', unloading_method: row.unloading_method || '2'
   } : null;
   if (!loc) return;
   editingLocId = id;
+  editingLocSourceId = null;
   editingLocName = name;
   document.getElementById('loc-title').textContent = `編輯卸存地 — ${name}`;
   document.getElementById('loc-location').value = loc.location || location || '';
   document.getElementById('loc-seal').value = loc.seal_start;
   document.getElementById('loc-taiwan-notify').value = loc.taiwan_notify_name || loc.name || '';
   document.getElementById('loc-unit').value = loc.unit || 'PKG';
+  document.getElementById('loc-unloading-method').value = loc.unloading_method || '2';
   document.getElementById('loc-error').textContent = '';
   document.getElementById('dlg-loc').classList.add('show');
 }
@@ -787,6 +770,7 @@ async function submitLocation() {
   const seal = document.getElementById('loc-seal').value.trim();
   const taiwanNotifyName = document.getElementById('loc-taiwan-notify').value.trim() || editingLocName;
   const unit = document.getElementById('loc-unit').value;
+  const unloadingMethod = document.getElementById('loc-unloading-method').value.trim() || '2';
   const errEl = document.getElementById('loc-error');
   const btnEl = document.getElementById('loc-submit');
 
@@ -805,13 +789,12 @@ async function submitLocation() {
           'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY,
           'Content-Type': 'application/json', 'Prefer': 'return=minimal'
         },
-        body: JSON.stringify({ location, seal_start: seal, taiwan_notify_name: taiwanNotifyName, unit })
+        body: JSON.stringify({ location, seal_start: seal, taiwan_notify_name: taiwanNotifyName, unit, unloading_method: unloadingMethod })
       });
       if (!res.ok) throw new Error(await res.text());
     } else {
-      const sourceRows = rawRows.filter(x => x.name === editingLocName);
-      const base = sourceRows[0];
-      if (!base) throw new Error('找不到原收貨人資料');
+      const base = rawRows.find(x => String(x.id) === String(editingLocSourceId));
+      if (!base) throw new Error('找不到原收貨人資料，請重新開啟新增卸存地視窗。');
       const res = await fetch(`${SB_URL}/rest/v1/consignees`, {
         method: 'POST',
         headers: {
@@ -822,7 +805,7 @@ async function submitLocation() {
           name: base.name || '', chinese_name: base.chinese_name || '', address: base.address || '',
           tax_id: base.tax_id || '', contact_info: base.contact_info || '',
           short_name: base.short_name || '', taiwan_notify_name: taiwanNotifyName,
-          cargo_description: base.cargo_description || 'EXPRESS PACKAGE', location, seal_start: seal, unit
+          cargo_description: base.cargo_description || 'EXPRESS PACKAGE', location, seal_start: seal, unit, unloading_method: unloadingMethod
         })
       });
       if (!res.ok) {
@@ -932,6 +915,7 @@ function handleConsigneeImportFile(file){
         seal_start:String(r['艙號起始值']??'').trim(),
         location:String(r['卸存地']??'').trim().toUpperCase(),
         unit:String(r['件數單位']??'PKG').trim().toUpperCase()||'PKG',
+        unloading_method:String(r['卸貨方式']??'2').trim()||'2',
         cargo_description:String(r['貨名（艙單 T16）']??r['貨名']??'EXPRESS PACKAGE').trim()||'EXPRESS PACKAGE',
         _row:i+2
       }));
@@ -939,11 +923,11 @@ function handleConsigneeImportFile(file){
       const bad=importedConsigneeRows.findIndex(r=>!r.name||!r.location||!isValidSealStart(r.seal_start)||!['PKG','CTN'].includes(r.unit));
       if(bad>=0)throw new Error(`第 ${bad+2} 列資料不完整：英文名稱、卸存地、艙號起始值、件數單位請檢查`);
       status.textContent=`已讀取 ${importedConsigneeRows.length} 筆，可按「開始匯入」寫入 Supabase`;
-      const previewCols=[...cols,'貨名（艙單 T16）'];
+      const previewCols=[...cols,'卸貨方式','貨名（艙單 T16）'];
       preview.innerHTML='<table><thead><tr>'+previewCols.map(c=>`<th>${c}</th>`).join('')+'</tr></thead><tbody>'+importedConsigneeRows.slice(0,10).map(r=>`<tr>
         <td>${escapeHtml(r.name)}</td><td>${escapeHtml(r.chinese_name)}</td><td>${escapeHtml(r.short_name)}</td>
         <td>${escapeHtml(r.tax_id)}</td><td>${escapeHtml(r.contact_info)}</td><td>${escapeHtml(r.address)}</td><td>${escapeHtml(r.taiwan_notify_name)}</td>
-        <td>${escapeHtml(String(r.seal_start))}</td><td>${escapeHtml(r.location)}</td><td>${escapeHtml(r.unit)}</td><td>${escapeHtml(r.cargo_description)}</td></tr>`).join('')+'</tbody></table>';
+        <td>${escapeHtml(String(r.seal_start))}</td><td>${escapeHtml(r.location)}</td><td>${escapeHtml(r.unit)}</td><td>${escapeHtml(r.unloading_method)}</td><td>${escapeHtml(r.cargo_description)}</td></tr>`).join('')+'</tbody></table>';
       submit.disabled=false;
     }catch(e){ importedConsigneeRows=[]; loaded.classList.remove('show'); status.textContent=''; err.textContent='讀取失敗：'+(e.message||e); }
   })();
@@ -956,13 +940,6 @@ function consigneeDDrop(e){
   const file=e.dataTransfer?.files?.[0];
   if(file) handleConsigneeImportFile(file);
 }
-
-document.getElementById('group-mode')?.addEventListener('change',function(){
-  document.getElementById('group-hint').textContent=this.value==='location'
-    ? '同一卸存地內依艙號由小到大排序'
-    : '依原本收貨人名稱分類，同一家公司可看到不同卸存地';
-  render();
-});
 
 document.getElementById('consignee-excel-file')?.addEventListener('change',function(){
   const file=this.files?.[0];
