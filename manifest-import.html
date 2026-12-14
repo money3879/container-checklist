@@ -282,11 +282,11 @@ table.excel-view tbody:first-of-type td { text-align:center; font-size:.68rem }
     <div class="field-row">
       <div class="field">
         <label>時間 *</label>
-        <input type="text" id="f-arrival-date" class="roc-date-input" inputmode="numeric" maxlength="10" placeholder="例如 115/08/25" autocomplete="off" oninput="formatRocDateInput(this)" onblur="normalizeRocDateInput(this)">
+        <input type="text" id="f-arrival-date" class="roc-date-input" inputmode="text" maxlength="10" placeholder="例如 115/08/25" autocomplete="off" oninput="formatRocDateInput(this)" onblur="normalizeRocDateInput(this)">
       </div>
       <div class="field">
         <label>申請日期 *</label>
-        <input type="text" id="f-mooring-date" class="roc-date-input" inputmode="numeric" maxlength="10" placeholder="例如 115/08/25" autocomplete="off" oninput="formatRocDateInput(this)" onblur="normalizeRocDateInput(this)">
+        <input type="text" id="f-mooring-date" class="roc-date-input" inputmode="text" maxlength="10" placeholder="例如 115/08/25" autocomplete="off" oninput="formatRocDateInput(this)" onblur="normalizeRocDateInput(this)">
       </div>
     </div>
   </div>
@@ -1035,7 +1035,7 @@ function normalizeRocDateInput(el) {
   }
 
   // 正確日期一律統一成民國年兩位月日：115/08/25。
-  el.value = toRocDate(iso);
+  el.value = `${Number(iso.slice(0,4))-1911}/${iso.slice(5,7)}/${iso.slice(8,10)}`;
   el.setCustomValidity('');
 }
 
