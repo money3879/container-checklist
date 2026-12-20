@@ -113,6 +113,8 @@ main {max-width:1000px;margin:auto}
 .basic-title {margin-top:28px;padding-top:20px;border-top:1px solid #ddd}
 @media(max-width:360px){.app-card{padding:14px 10px}.app-grid{gap:8px}}
 </style>
+<link rel="stylesheet" href="./dialog.css">
+<script src="./dialog.js"></script>
 </head>
 <body>
 
@@ -152,6 +154,7 @@ main {max-width:1000px;margin:auto}
     <a class="app-card" href="location-management.html"><div class="app-icon">📍</div><div class="app-name">卸存地管理</div><div class="app-desc">卸存地及海關分關</div></a>
     <a class="app-card" href="consignee-export-groups.html"><div class="app-icon">🗂️</div><div class="app-name">收貨人分群管理</div><div class="app-desc">艙單分檔匯出設定</div></a>
   </div>
+  <section id="admin-section" hidden><div class="section-title basic-title">系統管理</div><div class="app-grid"><a class="app-card" href="user-management.html"><div class="app-icon">🔐</div><div class="app-name">使用者帳號管理</div><div class="app-desc">新增帳號、角色、密碼及啟用狀態管理</div></a></div></section>
 </main>
 
 <!-- ════ CHANGE PASSWORD DIALOG ════ -->
@@ -184,6 +187,7 @@ const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJ
 
 // 內場頁面只允許 office 角色
 const _authSession = CTRAuth.requireRole('office', 'index.html');
+if (_authSession?.role === 'admin') document.getElementById('admin-section').hidden=false;
 if (_authSession) document.getElementById('user-info').textContent = `使用者：${_authSession.displayName || _authSession.username}`;
 
 function logout() { CTRAuth.logout('index.html'); }
@@ -192,7 +196,7 @@ function logout() { CTRAuth.logout('index.html'); }
 // pageshow / popstate 都重新檢查登入狀態，已登出就立即回到統一登入頁。
 function guardOfficePageOnHistoryRestore() {
   const current = CTRAuth.readSession();
-  if (!current || !current.access_token || !current.userId || current.role !== 'office') {
+  if (!current || !current.access_token || !current.userId || !['office','admin'].includes(current.role)) {
     window.location.replace('index.html');
   }
 }
@@ -203,7 +207,7 @@ window.addEventListener('popstate', guardOfficePageOnHistoryRestore);
 // 但只要使用者在該畫面繼續點擊，就先確認登入狀態，避免操作受保護功能。
 document.addEventListener('click', function (event) {
   const current = CTRAuth.readSession();
-  if (!current || !current.access_token || !current.userId || current.role !== 'office') {
+  if (!current || !current.access_token || !current.userId || !['office','admin'].includes(current.role)) {
     event.preventDefault();
     event.stopImmediatePropagation();
     window.location.replace('index.html');
@@ -238,7 +242,7 @@ async function submitPwdChange() {
   errEl.textContent = ''; btnEl.textContent = '處理中…'; btnEl.disabled = true;
   try {
     await CTRAuth.changePassword(oldPw, newPw);
-    closePwdDlg(); alert('✅ 密碼已修改成功');
+    closePwdDlg(); CTRDialog.alert('✅ 密碼已修改成功');
   } catch (e) {
     errEl.textContent = e.message || '密碼修改失敗，請稍後再試';
   } finally { btnEl.textContent = '確認修改'; btnEl.disabled = false; }

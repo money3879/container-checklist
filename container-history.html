@@ -135,6 +135,8 @@ html.is-android .session-meta span{min-width:0;overflow-wrap:anywhere}
 .detail-panel .fit-value{display:block;width:100%;white-space:nowrap}
 body.detail-open{overflow:hidden}
 </style>
+<link rel="stylesheet" href="./dialog.css">
+<script src="./dialog.js"></script>
 </head>
 <body>
 
@@ -190,7 +192,7 @@ const _historyAuth = CTRAuth.requireRoles(['office', 'field'], 'index.html');
 // 防止登出後按瀏覽器上一頁，從 BFCache 還原仍含有歷史資料的舊畫面。
 function guardHistoryPageOnRestore() {
   const current = CTRAuth.readSession();
-  if (!current || !current.access_token || !current.userId || !['office', 'field'].includes(current.role)) {
+  if (!current || !current.access_token || !current.userId || !['office', 'field', 'admin'].includes(current.role)) {
     // 先清除已顯示的歷史內容，再導回登入頁，避免舊畫面短暫保留。
     const list = document.getElementById('list');
     if (list) {
@@ -210,7 +212,7 @@ window.addEventListener('popstate', guardHistoryPageOnRestore);
 // 即使瀏覽器恢復了舊畫面，只要登入狀態已失效，就不允許繼續操作歷史資料。
 document.addEventListener('click', function (event) {
   const current = CTRAuth.readSession();
-  if (!current || !current.access_token || !current.userId || !['office', 'field'].includes(current.role)) {
+  if (!current || !current.access_token || !current.userId || !['office', 'field', 'admin'].includes(current.role)) {
     event.preventDefault();
     event.stopImmediatePropagation();
     guardHistoryPageOnRestore();
@@ -358,8 +360,8 @@ function closeDetailOutside(e) {
 let pendingDeleteIdx = null;
 
 function askDelete(i) {
-  if (CTRAuth.readSession()?.role !== 'office') {
-    alert('無法刪除：外場帳號沒有刪除歷史紀錄的權限。');
+  if (!['office','admin'].includes(CTRAuth.readSession()?.role)) {
+    CTRDialog.alert('無法刪除：外場帳號沒有刪除歷史紀錄的權限。');
     return;
   }
   pendingDeleteIdx = i;
@@ -384,9 +386,9 @@ function closeDeleteConfirm() {
 
 async function doDelete() {
   if (pendingDeleteIdx === null) return;
-  if (CTRAuth.readSession()?.role !== 'office') {
+  if (!['office','admin'].includes(CTRAuth.readSession()?.role)) {
     closeDeleteConfirm();
-    alert('無法刪除：外場帳號沒有刪除歷史紀錄的權限。');
+    CTRDialog.alert('無法刪除：外場帳號沒有刪除歷史紀錄的權限。');
     return;
   }
   const s = allSessions[pendingDeleteIdx];
@@ -403,7 +405,7 @@ async function doDelete() {
     }
     const deletedRows = await res.json().catch(() => []);
     if (!Array.isArray(deletedRows) || deletedRows.length === 0) {
-      alert('無法刪除：資料庫未允許刪除此筆歷史紀錄，紀錄仍會保留。');
+      CTRDialog.alert('無法刪除：資料庫未允許刪除此筆歷史紀錄，紀錄仍會保留。');
       return;
     }
 
@@ -411,7 +413,7 @@ async function doDelete() {
     allSessions = allSessions.filter(x => x.id !== s.id);
     renderList();
   } catch(e) {
-    alert((e.message || '刪除失敗') + '。歷史紀錄未從畫面移除，請確認權限或網路連線。');
+    CTRDialog.alert((e.message || '刪除失敗') + '。歷史紀錄未從畫面移除，請確認權限或網路連線。');
   }
 }
 
